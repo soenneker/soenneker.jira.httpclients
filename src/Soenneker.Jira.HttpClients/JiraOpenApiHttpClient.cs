@@ -31,9 +31,21 @@ public sealed class JiraOpenApiHttpClient(IHttpClientCache httpClientCache, ICon
 
         return httpClientCache.Get(_httpClientCacheKey, baseAddress, static address => new HttpClientOptions
         {
-            BaseAddress = new Uri(address.AbsoluteUri.TrimEnd('/') + "/"),
+            BaseAddress = NormalizeAddress(address),
             DefaultRequestHeaders = new Dictionary<string, string> { ["Accept"] = "application/json" }
         }, cancellationToken);
+    }
+
+    private static Uri NormalizeAddress(Uri address)
+    {
+        string url = address.AbsoluteUri;
+        if (!url.EndsWith('/'))
+            return new Uri(url + "/");
+
+        if (url[^2] == '/')
+            return new Uri(string.Concat(url.AsSpan().TrimEnd('/'), "/"));
+
+        return address.OriginalString == url ? address : new Uri(url);
     }
 
     public void Dispose() => httpClientCache.RemoveSync(_httpClientCacheKey);
