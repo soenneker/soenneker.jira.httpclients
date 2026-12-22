@@ -13,7 +13,7 @@ namespace Soenneker.Jira.HttpClients;
 public sealed class JiraOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration configuration) : IJiraOpenApiHttpClient
 {
     private volatile Uri? _validatedAddress;
-    private readonly string _httpClientCacheKey = $"{nameof(JiraOpenApiHttpClient)}:{Guid.NewGuid():N}";
+    private string? _httpClientCacheKey;
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
@@ -29,7 +29,7 @@ public sealed class JiraOpenApiHttpClient(IHttpClientCache httpClientCache, ICon
             _validatedAddress = baseAddress;
         }
 
-        return httpClientCache.Get(_httpClientCacheKey, baseAddress, static address => new HttpClientOptions
+        return httpClientCache.Get(Volatile.Read(ref _httpClientCacheKey) ?? InitializeCacheKey(), baseAddress, static address => new HttpClientOptions
         {
             BaseAddress = NormalizeAddress(address),
             DefaultRequestHeaders = new Dictionary<string, string> { ["Accept"] = "application/json" }
@@ -48,7 +48,22 @@ public sealed class JiraOpenApiHttpClient(IHttpClientCache httpClientCache, ICon
         return address.OriginalString == url ? address : new Uri(url);
     }
 
-    public void Dispose() => httpClientCache.RemoveSync(_httpClientCacheKey);
+    private string InitializeCacheKey()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.NewGuid().TryWriteBytes(bytes);
+        string key = System.Buffers.Text.Base64Url.EncodeToString(bytes);
+        return Interlocked.CompareExchange(ref _httpClientCacheKey, key, null) ?? key;
+    }
 
-    public ValueTask DisposeAsync() => httpClientCache.Remove(_httpClientCacheKey);
+    public void Dispose()
+    {
+        if (Volatile.Read(ref _httpClientCacheKey) is { } key)
+            httpClientCache.RemoveSync(key);
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        return Volatile.Read(ref _httpClientCacheKey) is { } key ? httpClientCache.Remove(key) : default;
+    }
 }
